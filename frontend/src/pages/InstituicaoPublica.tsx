@@ -1,17 +1,19 @@
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  type SubmitEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link, useParams } from "react-router-dom";
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Send, Settings, Star, X } from "lucide-react";
 import AccessibilityBar from "../components/AccessibilityBar";
+import { useAuth } from "../contexts/AuthContext";
 import {
   CategoryIcon,
   type AccessibilityCategory,
   type AccessibilityPointImage,
 } from "../components/AccessibilityResourcesManager";
-import type {
-  CampusBlockItem,
-  CampusMapPoint,
-} from "../components/CampusMapEditor";
-import CampusMapViewer from "../components/CampusMapViewer";
 import type { Tema } from "../layouts/MainLayout";
 import {
   extractPaletteFromImage,
@@ -51,6 +53,30 @@ interface PublicAccessibilityPoint {
   images: AccessibilityPointImage[];
 }
 
+interface PublicReviewItem {
+  id: number;
+  authorName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
+type ReviewSort = "recent" | "highest" | "lowest" | "oldest";
+
+function formatRating(value: number): string {
+  return value.toFixed(1).replace(".", ",");
+}
+
+function formatReviewDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
 function getInitialTema(): Tema {
   try {
     const saved = window.localStorage.getItem("tema");
@@ -65,6 +91,7 @@ function getInitialTema(): Tema {
 
 function InstituicaoPublica() {
   const { id } = useParams();
+  const { isAuthenticated, user } = useAuth();
   const [highContrast, setHighContrast] = useState(false);
   const [fontScale, setFontScale] = useState(1);
   const [tema, setTemaEstado] = useState<Tema>(getInitialTema);
@@ -82,8 +109,21 @@ function InstituicaoPublica() {
   );
   const [lightboxImage, setLightboxImage] =
     useState<AccessibilityPointImage | null>(null);
-  const [campusBlocks, setCampusBlocks] = useState<CampusBlockItem[]>([]);
-  const [campusPoints, setCampusPoints] = useState<CampusMapPoint[]>([]);
+  const [reviews, setReviews] = useState<PublicReviewItem[]>([]);
+  const [averageRating, setAverageRating] = useState(0);
+  const [totalReviews, setTotalReviews] = useState(0);
+  const [reviewSort, setReviewSort] = useState<ReviewSort>("recent");
+  const [reviewRatingFilter, setReviewRatingFilter] = useState("");
+  const [loadingReviews, setLoadingReviews] = useState(false);
+
+  const [authorName, setAuthorName] = useState("");
+  const [authorEmail, setAuthorEmail] = useState("");
+  const [ratingInput, setRatingInput] = useState(5);
+  const [commentInput, setCommentInput] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
+
   const [extractedPalette, setExtractedPalette] = useState<{
     url: string;
     palette: HarmonicLogoPalette | null;
@@ -118,17 +158,17 @@ function InstituicaoPublica() {
       setLoading(true);
       setError(null);
       try {
-        const [instRes, ptsRes, mapRes] = await Promise.all([
+        const [instRes, ptsRes, revRes] = await Promise.all([
           fetch(`/api/institutions/${id}`),
           fetch(`/api/institutions/${id}/points`),
-          fetch(`/api/institutions/${id}/campus-map`),
+          fetch(`/api/institutions/${id}/reviews?sort=recent`),
         ]);
         const data = await instRes.json().catch(() => ({}));
         if (!instRes.ok) {
           throw new Error(data.message || "Instituição não encontrada.");
         }
         const ptsData = await ptsRes.json().catch(() => ({}));
-        const mapData = await mapRes.json().catch(() => ({}));
+        const revData = await revRes.json().catch(() => ({}));
         if (!cancelled) {
           setInstitution(data);
           setPoints(Array.isArray(ptsData?.data) ? ptsData.data : []);
@@ -137,8 +177,15 @@ function InstituicaoPublica() {
               ? ptsData.availableCategories
               : []
           );
-          setCampusBlocks(Array.isArray(mapData?.blocks) ? mapData.blocks : []);
-          setCampusPoints(Array.isArray(mapData?.points) ? mapData.points : []);
+          setReviews(Array.isArray(revData?.data) ? revData.data : []);
+          setAverageRating(
+            typeof revData?.averageRating === "number"
+              ? revData.averageRating
+              : 0
+          );
+          setTotalReviews(
+            typeof revData?.totalReviews === "number" ? revData.totalReviews : 0
+          );
           setSelectedCategoryId(null);
         }
       } catch (err) {
@@ -174,6 +221,93 @@ function InstituicaoPublica() {
       cancelled = true;
     };
   }, [institution?.logoUrl]);
+
+  const fetchReviews = async (sortValue: ReviewSort, ratingValue: string) => {
+    if (!id) return;
+    setLoadingReviews(true);
+    try {
+      const params = new URLSearchParams({ sort: sortValue });
+      if (ratingValue) {
+        params.set("rating", ratingValue);
+      }
+      const res = await fetch(`/api/institutions/${id}/reviews?${params.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setReviews(Array.isArray(data?.data) ? data.data : []);
+        if (typeof data?.averageRating === "number") {
+          setAverageRating(data.averageRating);
+        }
+        if (typeof data?.totalReviews === "number") {
+          setTotalReviews(data.totalReviews);
+        }
+      }
+    } finally {
+      setLoadingReviews(false);
+    }
+  };
+
+  const handleReviewSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!id) return;
+
+    setReviewError(null);
+    setReviewSuccess(null);
+
+    const name = authorName.trim();
+    const email = authorEmail.trim();
+    const comment = commentInput.trim();
+
+    if (name.length < 2) {
+      setReviewError("Informe seu nome (mínimo de 2 caracteres).");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setReviewError("Informe um e-mail válido.");
+      return;
+    }
+    if (!comment) {
+      setReviewError("Escreva um comentário sobre a acessibilidade.");
+      return;
+    }
+
+    setSubmittingReview(true);
+    try {
+      const res = await fetch(`/api/institutions/${id}/reviews`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          authorName: name,
+          authorEmail: email,
+          rating: ratingInput,
+          comment,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReviewError(
+          body.message || "Não foi possível enviar sua avaliação. Tente novamente."
+        );
+        return;
+      }
+
+      if (typeof body.averageRating === "number") {
+        setAverageRating(body.averageRating);
+      }
+      if (typeof body.totalReviews === "number") {
+        setTotalReviews(body.totalReviews);
+      }
+      setAuthorName("");
+      setAuthorEmail("");
+      setRatingInput(5);
+      setCommentInput("");
+      setReviewSuccess("Avaliação registrada com sucesso! Obrigado por contribuir.");
+      await fetchReviews(reviewSort, reviewRatingFilter);
+    } catch {
+      setReviewError("Erro de conexão ao enviar sua avaliação.");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const logoPalette =
     institution?.logoUrl && extractedPalette?.url === institution.logoUrl
@@ -225,6 +359,22 @@ function InstituicaoPublica() {
             />
           </Link>
           <div className="inst-publica-topbar-acoes">
+            <Link className="inst-publica-nav-link" to="/instituicoes">
+              <ArrowLeft size={15} aria-hidden="true" />
+              <span>Instituições</span>
+            </Link>
+            <Link className="inst-publica-nav-link" to="/mapa">
+              <span>Mapa</span>
+            </Link>
+            {isAuthenticated && user?.role === "INSTITUTION" && (
+              <Link
+                className="inst-publica-nav-link"
+                to="/instituicao/configuracoes"
+              >
+                <Settings size={15} aria-hidden="true" />
+                <span>Meu Painel</span>
+              </Link>
+            )}
             <Link className="inst-publica-contato-btn" to="/#contato-home">
               Entre em contato
             </Link>
@@ -368,13 +518,29 @@ function InstituicaoPublica() {
 
               <div className={`inst-publica-titulo ${titleSizeClass}`.trim()}>
                 <h1>{institution.name}</h1>
-                {institution.unitName && (
-                  <div className="inst-publica-meta">
+                <div className="inst-publica-meta">
+                  {institution.unitName && (
                     <span className="inst-publica-unidade">
                       {institution.unitName}
                     </span>
-                  </div>
-                )}
+                  )}
+                  <span className="inst-publica-avaliacao-badge">
+                    <Star
+                      size={15}
+                      fill={totalReviews > 0 ? "currentColor" : "none"}
+                      strokeWidth={1.8}
+                      aria-hidden="true"
+                    />
+                    {totalReviews > 0 ? (
+                      <span>
+                        {formatRating(averageRating)} · {totalReviews}{" "}
+                        {totalReviews === 1 ? "avaliação" : "avaliações"}
+                      </span>
+                    ) : (
+                      <span>Sem avaliações ainda</span>
+                    )}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -383,14 +549,6 @@ function InstituicaoPublica() {
         <div className="inst-publica-container">
           <div className="inst-publica-layout">
           <div className="inst-publica-principal">
-            {(campusBlocks.length > 0 || campusPoints.length > 0) && (
-              <CampusMapViewer
-                blocks={campusBlocks}
-                points={campusPoints}
-                onOpenImage={setLightboxImage}
-              />
-            )}
-
             {institution.floorPlanUrl && (
               <article className="inst-publica-box inst-publica-planta-card">
                 <div className="mapa-cabecalho">
@@ -566,6 +724,207 @@ function InstituicaoPublica() {
                 <p className="inst-publica-vazio">
                   Localização ainda não informada pela instituição.
                 </p>
+              )}
+            </article>
+
+            <article
+              className="inst-publica-box"
+              aria-labelledby="avaliacoes-publicas-titulo"
+            >
+              <div className="avaliacoes-publicas-cabecalho">
+                <div>
+                  <h2 id="avaliacoes-publicas-titulo">
+                    Avaliações e Comentários
+                  </h2>
+                  <p className="avaliacoes-publicas-resumo">
+                    {totalReviews === 0
+                      ? "Seja a primeira pessoa a avaliar a acessibilidade deste local."
+                      : `Nota média ${formatRating(averageRating)} de 5 com ${totalReviews} ${
+                          totalReviews === 1 ? "avaliação" : "avaliações"
+                        }.`}
+                  </p>
+                </div>
+
+                <div className="avaliacoes-publicas-filtros">
+                  <label>
+                    <span className="sr-only">Ordenar avaliações</span>
+                    <select
+                      value={reviewSort}
+                      onChange={(e) => {
+                        const nextSort = e.target.value as ReviewSort;
+                        setReviewSort(nextSort);
+                        void fetchReviews(nextSort, reviewRatingFilter);
+                      }}
+                    >
+                      <option value="recent">Mais recentes</option>
+                      <option value="highest">Maior nota</option>
+                      <option value="lowest">Menor nota</option>
+                      <option value="oldest">Mais antigas</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    <span className="sr-only">Filtrar por estrelas</span>
+                    <select
+                      value={reviewRatingFilter}
+                      onChange={(e) => {
+                        const nextRating = e.target.value;
+                        setReviewRatingFilter(nextRating);
+                        void fetchReviews(reviewSort, nextRating);
+                      }}
+                    >
+                      <option value="">Todas as notas</option>
+                      <option value="5">5 estrelas</option>
+                      <option value="4">4 estrelas</option>
+                      <option value="3">3 estrelas</option>
+                      <option value="2">2 estrelas</option>
+                      <option value="1">1 estrela</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <form
+                className="avaliacao-publica-form"
+                onSubmit={handleReviewSubmit}
+              >
+                <h3>Deixe sua avaliação</h3>
+                <div className="avaliacao-form-linha">
+                  <div className="avaliacao-form-campo">
+                    <label htmlFor="pub-review-name">Seu nome</label>
+                    <input
+                      id="pub-review-name"
+                      type="text"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                      placeholder="Ex.: Maria Silva"
+                      maxLength={120}
+                      required
+                    />
+                  </div>
+                  <div className="avaliacao-form-campo">
+                    <label htmlFor="pub-review-email">Seu e-mail</label>
+                    <input
+                      id="pub-review-email"
+                      type="email"
+                      value={authorEmail}
+                      onChange={(e) => setAuthorEmail(e.target.value)}
+                      placeholder="seu@email.com"
+                      maxLength={255}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="avaliacao-form-campo">
+                  <span id="pub-review-stars-label">Nota</span>
+                  <div
+                    className="avaliacao-estrelas-input"
+                    role="group"
+                    aria-labelledby="pub-review-stars-label"
+                  >
+                    {[1, 2, 3, 4, 5].map((starValue) => (
+                      <button
+                        key={starValue}
+                        type="button"
+                        className={`avaliacao-estrela-btn ${
+                          starValue <= ratingInput ? "ativa" : ""
+                        }`}
+                        aria-label={`${starValue} ${
+                          starValue === 1 ? "estrela" : "estrelas"
+                        }`}
+                        aria-pressed={ratingInput === starValue}
+                        onClick={() => setRatingInput(starValue)}
+                      >
+                        <Star
+                          size={20}
+                          fill={
+                            starValue <= ratingInput ? "currentColor" : "none"
+                          }
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ))}
+                    <span className="avaliacao-nota-texto">
+                      {ratingInput} de 5
+                    </span>
+                  </div>
+                </div>
+
+                <div className="avaliacao-form-campo">
+                  <label htmlFor="pub-review-comment">Comentário</label>
+                  <textarea
+                    id="pub-review-comment"
+                    rows={3}
+                    value={commentInput}
+                    onChange={(e) => setCommentInput(e.target.value)}
+                    placeholder="Conte como foi o acesso, sinalização ou atendimento..."
+                    maxLength={2000}
+                    required
+                  />
+                </div>
+
+                {reviewError && (
+                  <p className="avaliacao-msg-erro" role="alert">
+                    {reviewError}
+                  </p>
+                )}
+                {reviewSuccess && (
+                  <p className="avaliacao-msg-sucesso" role="status">
+                    {reviewSuccess}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="avaliacao-enviar-btn"
+                  disabled={submittingReview}
+                >
+                  <Send size={15} aria-hidden="true" />
+                  <span>
+                    {submittingReview ? "Enviando..." : "Enviar avaliação"}
+                  </span>
+                </button>
+              </form>
+
+              {loadingReviews ? (
+                <p className="inst-publica-vazio" role="status">
+                  Carregando avaliações...
+                </p>
+              ) : reviews.length === 0 ? (
+                <p className="inst-publica-vazio">
+                  Nenhuma avaliação encontrada.
+                </p>
+              ) : (
+                <ul className="avaliacoes-publicas-lista">
+                  {reviews.map((rev) => (
+                    <li key={rev.id} className="avaliacao-publica-item">
+                      <div className="avaliacao-publica-topo">
+                        <strong>{rev.authorName}</strong>
+                        <span className="avaliacao-publica-data">
+                          {formatReviewDate(rev.createdAt)}
+                        </span>
+                      </div>
+                      <div
+                        className="avaliacao-publica-estrelas"
+                        aria-label={`Nota ${rev.rating} de 5`}
+                      >
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            size={14}
+                            fill={s <= rev.rating ? "currentColor" : "none"}
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        ))}
+                        <span>{rev.rating}/5</span>
+                      </div>
+                      <p>{rev.comment}</p>
+                    </li>
+                  ))}
+                </ul>
               )}
             </article>
           </div>

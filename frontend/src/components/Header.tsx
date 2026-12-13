@@ -22,24 +22,21 @@ const Header = ({ accessibility }: HeaderProps) => {
   const { user, isAuthenticated, isAdmin, logout } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const [menuOpen, setMenuOpen] = useState(false)
-
-  useEffect(() => {
-    setMenuOpen(false)
-  }, [pathname])
+  const [menuOpenedPath, setMenuOpenedPath] = useState<string | null>(null)
+  const menuOpen = menuOpenedPath === pathname
 
   useEffect(() => {
     if (!menuOpen) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setMenuOpen(false)
+        setMenuOpenedPath(null)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [menuOpen])
 
-  const closeMenu = () => setMenuOpen(false)
+  const closeMenu = () => setMenuOpenedPath(null)
 
   const handleLogout = () => {
     closeMenu()
@@ -68,7 +65,9 @@ const Header = ({ accessibility }: HeaderProps) => {
         aria-expanded={menuOpen}
         aria-controls="header-mobile-menu"
         aria-label={menuOpen ? 'Fechar menu de navegação' : 'Abrir menu de navegação'}
-        onClick={() => setMenuOpen((prev) => !prev)}
+        onClick={() =>
+          setMenuOpenedPath((prev) => (prev === pathname ? null : pathname))
+        }
       >
         {menuOpen ? <X size={24} aria-hidden="true" /> : <Menu size={24} aria-hidden="true" />}
       </button>
@@ -112,13 +111,22 @@ const Header = ({ accessibility }: HeaderProps) => {
               </button>
             </>
           ) : (
+            <>
               <Link
-              className="header-login"
-              to="/#contato-home"
-              onClick={closeMenu}
-            >
-              Fale Conosco
-            </Link>
+                className="header-admin-link"
+                to="/login"
+                onClick={closeMenu}
+              >
+                Entrar
+              </Link>
+              <Link
+                className="header-login"
+                to="/#contato-home"
+                onClick={closeMenu}
+              >
+                Fale Conosco
+              </Link>
+            </>
           )}
         </div>
 

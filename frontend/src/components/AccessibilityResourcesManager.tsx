@@ -120,33 +120,41 @@ function AccessibilityResourcesManager({
   const [busyPointId, setBusyPointId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
+  const refreshPoints = useCallback(async () => {
+    const [catRes, ptsRes] = await Promise.all([
+      fetch("/api/accessibility-categories"),
+      fetch("/api/institution/points", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    ]);
+
+    const catData = await catRes.json().catch(() => []);
+    const ptsData = await ptsRes.json().catch(() => []);
+
+    if (!catRes.ok) {
+      throw new Error(
+        catData.message || "Erro ao carregar categorias de acessibilidade."
+      );
+    }
+    if (!ptsRes.ok) {
+      throw new Error(
+        ptsData.message || "Erro ao carregar recursos da instituição."
+      );
+    }
+
+    return {
+      categories: Array.isArray(catData) ? catData : [],
+      points: Array.isArray(ptsData) ? ptsData : [],
+    };
+  }, [token]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [catRes, ptsRes] = await Promise.all([
-        fetch("/api/accessibility-categories"),
-        fetch("/api/institution/points", {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-      ]);
-
-      const catData = await catRes.json().catch(() => []);
-      const ptsData = await ptsRes.json().catch(() => []);
-
-      if (!catRes.ok) {
-        throw new Error(
-          catData.message || "Erro ao carregar categorias de acessibilidade."
-        );
-      }
-      if (!ptsRes.ok) {
-        throw new Error(
-          ptsData.message || "Erro ao carregar recursos da instituição."
-        );
-      }
-
-      setCategories(Array.isArray(catData) ? catData : []);
-      setPoints(Array.isArray(ptsData) ? ptsData : []);
+      const result = await refreshPoints();
+      setCategories(result.categories);
+      setPoints(result.points);
     } catch (err) {
       setError(
         err instanceof Error
@@ -156,11 +164,35 @@ function AccessibilityResourcesManager({
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [refreshPoints]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let cancelled = false;
+    async function init() {
+      try {
+        const result = await refreshPoints();
+        if (!cancelled) {
+          setCategories(result.categories);
+          setPoints(result.points);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Erro ao carregar recursos de acessibilidade."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshPoints]);
 
   const resetForm = () => {
     pendingPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));

@@ -12,9 +12,12 @@ import {
   ExternalLink,
   LogOut,
   Mail,
+  MessageSquare,
   Pencil,
   Plus,
   Search,
+  Star,
+  Trash2,
   X,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
@@ -57,6 +60,15 @@ interface CredentialsBanner {
   institutionName: string;
   login: string;
   temporaryPassword: string;
+}
+
+interface AdminReviewItem {
+  id: number;
+  authorName: string;
+  authorEmail: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
 }
 
 type AdminTab = "institutions" | "messages";
@@ -111,8 +123,8 @@ function AdminInstituicoes() {
 
   const [institutions, setInstitutions] = useState<InstitutionItem[]>([]);
   const [contacts, setContacts] = useState<ContactMessageItem[]>([]);
-  const [loadingList, setLoadingList] = useState(false);
-  const [loadingContacts, setLoadingContacts] = useState(false);
+  const [loadingList, setLoadingList] = useState(true);
+  const [loadingContacts, setLoadingContacts] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +159,15 @@ function AdminInstituicoes() {
     useState<ContactStatusFilter>("all");
   const [busyContactId, setBusyContactId] = useState<number | null>(null);
 
+  const [moderatingInstitution, setModeratingInstitution] =
+    useState<InstitutionItem | null>(null);
+  const [institutionReviews, setInstitutionReviews] = useState<
+    AdminReviewItem[]
+  >([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [busyReviewId, setBusyReviewId] = useState<number | null>(null);
+
   const fetchInstitutions = useCallback(async () => {
     if (!token) return;
     setLoadingList(true);
@@ -162,27 +183,50 @@ function AdminInstituicoes() {
     }
   }, [token]);
 
-  const fetchContacts = useCallback(async () => {
-    if (!token) return;
-    setLoadingContacts(true);
-    try {
-      const response = await fetch("/api/admin/contacts", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) return;
-      const data = await response.json();
-      setContacts(Array.isArray(data) ? data : []);
-    } finally {
-      setLoadingContacts(false);
-    }
-  }, [token]);
-
   useEffect(() => {
-    if (isAuthenticated && isAdmin) {
-      fetchInstitutions();
-      fetchContacts();
+    if (!isAuthenticated || !isAdmin || !token) return;
+
+    let cancelled = false;
+    async function loadInitialAdminData() {
+      try {
+        const [instRes, contactsRes] = await Promise.all([
+          fetch("/api/admin/institutions?limit=100", {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch("/api/admin/contacts", {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
+        const [instData, contactsData] = (await Promise.all([
+          instRes.ok ? instRes.json().catch(() => ({})) : {},
+          contactsRes.ok ? contactsRes.json().catch(() => []) : [],
+        ])) as [
+          { institutions?: InstitutionItem[] },
+          ContactMessageItem[] | unknown,
+        ];
+        if (!cancelled) {
+          if (instRes.ok) {
+            setInstitutions(
+              Array.isArray(instData.institutions) ? instData.institutions : []
+            );
+          }
+          if (contactsRes.ok) {
+            setContacts(Array.isArray(contactsData) ? contactsData : []);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingList(false);
+          setLoadingContacts(false);
+        }
+      }
     }
-  }, [isAuthenticated, isAdmin, fetchInstitutions, fetchContacts]);
+
+    void loadInitialAdminData();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isAdmin, token]);
 
   const stats = useMemo(() => {
     const activeCount = institutions.filter((item) => item.active).length;
@@ -592,6 +636,62 @@ function AdminInstituicoes() {
       );
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const openReviewsModal = async (inst: InstitutionItem) => {
+    if (!token) return;
+    setModeratingInstitution(inst);
+    setInstitutionReviews([]);
+    setReviewsError(null);
+    setLoadingReviews(true);
+
+    try {
+      const response = await fetch(`/api/admin/institutions/${inst.id}/reviews`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Erro ao carregar avaliações.");
+      }
+      setInstitutionReviews(Array.isArray(data?.data) ? data.data : []);
+    } catch (err) {
+      setReviewsError(
+        err instanceof Error ? err.message : "Erro ao carregar avaliações."
+      );
+    } finally {
+      setLoadingReviews(false);
+    }
+  };
+
+  const closeReviewsModal = () => {
+    if (busyReviewId !== null) return;
+    setModeratingInstitution(null);
+    setReviewsError(null);
+  };
+
+  const handleModerateReview = async (reviewId: number) => {
+    if (!token) return;
+    setBusyReviewId(reviewId);
+    setReviewsError(null);
+
+    try {
+      const response = await fetch(`/api/admin/reviews/${reviewId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Erro ao remover avaliação.");
+      }
+      setInstitutionReviews((prev) => prev.filter((item) => item.id !== reviewId));
+      setActionFeedback("Avaliação removida com sucesso.");
+    } catch (err) {
+      setReviewsError(
+        err instanceof Error ? err.message : "Erro ao remover avaliação."
+      );
+    } finally {
+      setBusyReviewId(null);
     }
   };
 
@@ -1124,6 +1224,15 @@ function AdminInstituicoes() {
                                 </a>
                                 <button
                                   type="button"
+                                  className="btn-acao btn-status"
+                                  disabled={isBusy}
+                                  onClick={() => openReviewsModal(inst)}
+                                >
+                                  <MessageSquare size={13} aria-hidden="true" />
+                                  <span>Avaliações</span>
+                                </button>
+                                <button
+                                  type="button"
                                   className="btn-acao btn-senha"
                                   disabled={isBusy}
                                   onClick={() => {
@@ -1443,6 +1552,106 @@ function AdminInstituicoes() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {moderatingInstitution && (
+        <div
+          className="admin-modal-backdrop"
+          role="presentation"
+          onClick={closeReviewsModal}
+        >
+          <div
+            className="admin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="moderar-aval-titulo"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="admin-modal-topo">
+              <div>
+                <h2 id="moderar-aval-titulo">Avaliações e comentários</h2>
+                <p>
+                  Gerencie os comentários públicos enviados para{" "}
+                  {moderatingInstitution.name}.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-fechar"
+                aria-label="Fechar modal de avaliações"
+                onClick={closeReviewsModal}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            {reviewsError && (
+              <p className="admin-erro" role="alert">
+                {reviewsError}
+              </p>
+            )}
+
+            {loadingReviews ? (
+              <p className="admin-reviews-vazio" role="status">
+                Carregando avaliações...
+              </p>
+            ) : institutionReviews.length === 0 ? (
+              <p className="admin-reviews-vazio">
+                Nenhuma avaliação pública registrada para esta instituição.
+              </p>
+            ) : (
+              <ul className="admin-reviews-lista">
+                {institutionReviews.map((rev) => (
+                  <li key={rev.id} className="admin-review-item">
+                    <div className="admin-review-topo">
+                      <div>
+                        <strong>{rev.authorName}</strong>
+                        <span className="admin-review-email">
+                          {" "}
+                          ({rev.authorEmail})
+                        </span>
+                      </div>
+                      <span className="admin-review-data">
+                        {formatDateTime(rev.createdAt)}
+                      </span>
+                    </div>
+
+                    <div className="admin-review-nota">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          size={13}
+                          fill={s <= rev.rating ? "currentColor" : "none"}
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      <span>{rev.rating}/5</span>
+                    </div>
+
+                    <p className="admin-review-comentario">{rev.comment}</p>
+
+                    <div className="admin-review-acoes">
+                      <button
+                        type="button"
+                        className="btn-acao btn-excluir"
+                        disabled={busyReviewId === rev.id}
+                        onClick={() => handleModerateReview(rev.id)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        <span>
+                          {busyReviewId === rev.id
+                            ? "Removendo..."
+                            : "Remover avaliação"}
+                        </span>
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}

@@ -352,12 +352,11 @@ export function InstituicoesListagem() {
                           </span>
 
                           {(() => {
-                            const notaBase =
-                              inst.averageRating ??
-                              (/ifce|instituto federal/i.test(inst.name)
-                                ? 4.8
-                                : 0);
-                            const nota = Math.min(5, Math.max(0, notaBase));
+                            const totalAvaliacoes = inst.reviewsCount ?? 0;
+                            const nota = Math.min(
+                              5,
+                              Math.max(0, inst.averageRating ?? 0)
+                            );
                             const notaFormatada = nota
                               .toFixed(1)
                               .replace(".", ",");
@@ -365,7 +364,11 @@ export function InstituicoesListagem() {
                             return (
                               <div
                                 className="instituicao-cartao-avaliacao"
-                                aria-label={`Avaliação ${notaFormatada} de 5 estrelas`}
+                                aria-label={
+                                  totalAvaliacoes > 0
+                                    ? `Avaliação ${notaFormatada} de 5 estrelas (${totalAvaliacoes} ${totalAvaliacoes === 1 ? "avaliação" : "avaliações"})`
+                                    : "Ainda sem avaliações"
+                                }
                               >
                                 <div
                                   className="instituicao-estrelas"

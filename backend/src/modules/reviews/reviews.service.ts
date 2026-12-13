@@ -114,6 +114,41 @@ export async function listPublicReviews(
   };
 }
 
+export async function listAdminInstitutionReviews(institutionId: number) {
+  const institution = await prisma.institution.findUnique({
+    where: { id: institutionId },
+    select: { id: true },
+  });
+
+  if (!institution) {
+    throw new AppError(404, "Instituição não encontrada.");
+  }
+
+  const [reviews, summary] = await Promise.all([
+    prisma.review.findMany({
+      where: {
+        institutionId,
+        active: true,
+      },
+      select: {
+        id: true,
+        authorName: true,
+        authorEmail: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    }),
+    getReviewSummary(institutionId),
+  ]);
+
+  return {
+    data: reviews,
+    ...summary,
+  };
+}
+
 export async function moderateReview(reviewId: number, adminId: number) {
   if (!Number.isSafeInteger(adminId) || adminId <= 0) {
     throw new AppError(400, "Identificação do administrador inválida.");

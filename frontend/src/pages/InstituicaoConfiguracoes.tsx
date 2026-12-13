@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useState,
   type ChangeEvent,
@@ -90,7 +89,7 @@ function InstituicaoConfiguracoes() {
   const navigate = useNavigate();
 
   const [institutionId, setInstitutionId] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<"profile" | "resources" | "map">(
+  const [activeTab, setActiveTab] = useState<"profile" | "resources">(
     "profile"
   );
   const [form, setForm] = useState<ProfileFormState>(INITIAL_STATE);
@@ -110,61 +109,66 @@ function InstituicaoConfiguracoes() {
   const [success, setSuccess] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<InstitutionFieldErrors>({});
 
-  const loadProfile = useCallback(async () => {
-    if (!token) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/institution/profile", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.message || "Erro ao carregar perfil.");
-      }
-
-      setInstitutionId(data.id);
-      setForm({
-        name: data.name ?? "",
-        unitName: data.unitName ?? "",
-        cnpj: data.cnpj ?? "",
-        phone: data.phone ? formatPhoneInput(data.phone) : "",
-        email: data.email ?? "",
-        customDomain: data.customDomain ?? "",
-        description: data.description ?? "",
-        zipCode: data.zipCode ?? "",
-        street: data.street ?? "",
-        number: data.number ?? "",
-        neighborhood: data.neighborhood ?? "",
-        city: data.city ?? "",
-        state: data.state ?? "",
-        latitude:
-          data.latitude !== null && data.latitude !== undefined
-            ? String(data.latitude)
-            : "",
-        longitude:
-          data.longitude !== null && data.longitude !== undefined
-            ? String(data.longitude)
-            : "",
-        logoUrl: data.logoUrl ?? null,
-        coverUrl: data.coverUrl ?? null,
-        floorPlanUrl: data.floorPlanUrl ?? null,
-        floorPlanAlt: data.floorPlanAlt ?? "",
-      });
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Erro ao carregar perfil."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
   useEffect(() => {
-    if (isAuthenticated && user?.role === "INSTITUTION") {
-      loadProfile();
+    if (!isAuthenticated || user?.role !== "INSTITUTION" || !token) return;
+
+    let cancelled = false;
+    async function loadProfile() {
+      try {
+        const response = await fetch("/api/institution/profile", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.message || "Erro ao carregar perfil.");
+        }
+        if (cancelled) return;
+
+        setInstitutionId(data.id);
+        setForm({
+          name: data.name ?? "",
+          unitName: data.unitName ?? "",
+          cnpj: data.cnpj ?? "",
+          phone: data.phone ? formatPhoneInput(data.phone) : "",
+          email: data.email ?? "",
+          customDomain: data.customDomain ?? "",
+          description: data.description ?? "",
+          zipCode: data.zipCode ?? "",
+          street: data.street ?? "",
+          number: data.number ?? "",
+          neighborhood: data.neighborhood ?? "",
+          city: data.city ?? "",
+          state: data.state ?? "",
+          latitude:
+            data.latitude !== null && data.latitude !== undefined
+              ? String(data.latitude)
+              : "",
+          longitude:
+            data.longitude !== null && data.longitude !== undefined
+              ? String(data.longitude)
+              : "",
+          logoUrl: data.logoUrl ?? null,
+          coverUrl: data.coverUrl ?? null,
+          floorPlanUrl: data.floorPlanUrl ?? null,
+          floorPlanAlt: data.floorPlanAlt ?? "",
+        });
+        setError(null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Erro ao carregar perfil."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-  }, [isAuthenticated, user?.role, loadProfile]);
+
+    void loadProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.role, token]);
 
   useEffect(() => {
     return () => {
@@ -471,15 +475,9 @@ function InstituicaoConfiguracoes() {
         </div>
       </header>
 
-      <main
-        className={`inst-config ${activeTab === "map" ? "inst-config--full" : ""}`}
-      >
-        <div
-          className={`inst-config-container ${activeTab === "map" ? "inst-config-container--full" : ""}`}
-        >
-          {activeTab !== "map" && (
-            <>
-              <div className="inst-config-cabecalho">
+      <main className="inst-config">
+        <div className="inst-config-container">
+          <div className="inst-config-cabecalho">
                 <div>
                   <span className="inst-config-badge">
                     Painel da Instituição
@@ -534,8 +532,6 @@ function InstituicaoConfiguracoes() {
                   </div>
                 </div>
               )}
-            </>
-          )}
 
           <div className="inst-config-tabs" role="tablist" aria-label="Seções de configuração">
             <button
@@ -557,17 +553,6 @@ function InstituicaoConfiguracoes() {
             >
               <Accessibility size={16} aria-hidden="true" />
               <span>Recursos de Acessibilidade</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              className="inst-config-tab"
-              onClick={() => navigate("/instituicao/mapa-interativo")}
-            >
-              <MapIcon size={16} aria-hidden="true" />
-              <span>Mapa Interativo (Planta)</span>
-              <ExternalLink size={13} aria-hidden="true" />
             </button>
           </div>
 

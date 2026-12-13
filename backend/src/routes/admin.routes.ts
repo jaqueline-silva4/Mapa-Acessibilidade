@@ -17,7 +17,10 @@ import {
 } from "../modules/institutions/institutions.schemas.js";
 
 import * as institutionService from "../modules/institutions/institutions.service.js";
-import { moderateReview } from "../modules/reviews/reviews.service.js";
+import {
+  listAdminInstitutionReviews,
+  moderateReview,
+} from "../modules/reviews/reviews.service.js";
 import {
   listContactMessages,
   updateContactMessageStatus,
@@ -205,6 +208,25 @@ adminRouter.delete("/institutions/:id", async (req, res) => {
       ...removed,
       message: "Instituição excluída com sucesso.",
     });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Listar avaliações ativas de uma instituição para moderação
+adminRouter.get("/institutions/:id/reviews", async (req, res) => {
+  const id = institutionIdSchema.safeParse(req.params.id);
+
+  if (!id.success) {
+    res.status(400).json({
+      message: "Informe um id válido para a instituição.",
+    });
+    return;
+  }
+
+  try {
+    const result = await listAdminInstitutionReviews(id.data);
+    res.json(result);
   } catch (error) {
     sendError(res, error);
   }

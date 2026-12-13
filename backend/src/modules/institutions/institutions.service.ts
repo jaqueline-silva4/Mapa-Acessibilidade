@@ -438,7 +438,7 @@ export async function listPublicInstitutions(
     },
   });
 
-  return institutions;
+  return attachInstitutionRatings(institutions);
 }
 
  // Busca os detalhes públicos de uma instituição.
@@ -591,6 +591,12 @@ export async function listPublicInstitutionsMap() {
     },
   });
 
+  return attachInstitutionRatings(institutions);
+}
+
+async function attachInstitutionRatings<T extends { id: number }>(
+  institutions: T[]
+): Promise<Array<T & { averageRating: number; reviewsCount: number }>> {
   if (institutions.length === 0) {
     return [];
   }

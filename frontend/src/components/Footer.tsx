@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import './Footer.css'
 
 const Footer = () => {
@@ -5,10 +6,10 @@ const Footer = () => {
     <footer className="footer" tabIndex={-1} id="rodape">
       <div className="footer-content">
         <div className="footer-brand">
-          <a className="footer-brand-name" href="#inicio" aria-label="Acessa+ - Início">
+          <Link className="footer-brand-name" to="/" aria-label="Acessa+ - Início">
             <img className="accessibility-icon" src="/favicon.png" alt="" aria-hidden="true" />
             <span>Acessa+</span>
-          </a>
+          </Link>
 
           <p>
             Acessibilidade para todos.
@@ -17,13 +18,13 @@ const Footer = () => {
 
         <div className="footer-links">
           <h2>Navegação</h2>
-          <a href="/">Início</a>
-          <a href="/instituicoes">Instituições</a>
-          <a href="/mapa">Mapa</a>
-          <a href="/sobre">Sobre</a>
-          <a href="/faq">FAQ</a>
-          <a href="/#contato-home">Fale Conosco</a>
-          <a href="/login">Área Administrativa</a>
+          <Link to="/">Início</Link>
+          <Link to="/instituicoes">Instituições</Link>
+          <Link to="/mapa">Mapa</Link>
+          <Link to="/sobre">Sobre</Link>
+          <Link to="/faq">FAQ</Link>
+          <Link to="/#contato-home">Fale Conosco</Link>
+          <Link to="/login">Área Administrativa</Link>
         </div>
 
         <div className="footer-contact">
